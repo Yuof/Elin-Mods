@@ -7,7 +7,7 @@ using UnityEngine;
 
 namespace Elin_AutoExplore;
 
-[BepInPlugin("yuof.elin.autoExplore.mod", "Elin AutoExplorer", "1.5.0.0")]
+[BepInPlugin("yuof.elin.autoExplore.mod", "Elin AutoExplorer", "1.6.0.0")]
 public class Plugin : BaseUnityPlugin
 {
     private Chara playerCharacter => ELayer.pc;
@@ -20,9 +20,21 @@ public class Plugin : BaseUnityPlugin
     private Card? heldBeforeEat;
     private bool eatDisplacedHeld;
 
+    private Zone? lastZone;
+    private int lastPcHp;
+    private AIAct? lastFailedAi;
+
+    private readonly Dictionary<Chara, int> combatStartHp = new Dictionary<Chara, int>();
+
+    // Enemies a combat left unhurt (e.g. invisible player, "don't chase"), with their HP.
+    // Skipped until their HP changes, they get adjacent or the player is hurt.
+    private readonly Dictionary<Chara, int> stalledEnemies = new Dictionary<Chara, int>();
+
     public AutoExplorerConfig AutoExplorerConfig { get; private set; } = null!;
     public static Plugin Instance { get; private set; } = null!;
     public  IgnoreList IgnoreList { get; private set; } = null!;
+
+    public bool IsRunning => this.isEnable;
 
     private AIActionFinder actionFinder = null!;
 
@@ -32,7 +44,7 @@ public class Plugin : BaseUnityPlugin
         harmony.PatchAll();
         Instance = this;
         this.AutoExplorerConfig = new AutoExplorerConfig(this.Config);
-        this.IgnoreList = new IgnoreList(this.AutoExplorerConfig.GatheringRestrictionList, AutoExplorerConfig.MiningRestrictionList);
+        this.IgnoreList = new IgnoreList(this.AutoExplorerConfig.GatheringRestrictionList, this.AutoExplorerConfig.MiningRestrictionList, this.AutoExplorerConfig.PickupRestrictionList);
         this.actionFinder = new AIActionFinder();
 
         //this.Logger.LogInfo("AutoExplorer loaded.");
@@ -53,50 +65,56 @@ public class Plugin : BaseUnityPlugin
 
         if (!EClass.core.IsGameStarted
                 || this.playerCharacter == null
-                || ELayer._zone.IsPlayerFaction
                 || this.playerCharacter.isDead)
         {
             this.isEnable = false;
             return;
         }
 
+        // Sleep recovery is applied when this layer finishes, after the player wakes.
+        if (EClass.ui.GetLayer<LayerSleep>())
+            return;
+
+        if (ELayer._zone != this.lastZone)
+        {
+            this.lastZone = ELayer._zone;
+            this.actionFinder.ResetForNewZone();
+            this.stalledEnemies.Clear();
+        }
+
+        if (AIActionFinder.IsOwnLand && !this.AutoExplorerConfig.AllowOnOwnLand.Value)
+        {
+            this.Stop(Translations.StopOwnLand);
+            return;
+        }
+
         if (this.InventoryIsFull())
         {
-            this.Logger.LogWarning("Inventory is full. Stopping autoExplore.");
-            this.isEnable = false;
-            Msg.Say("returnOverweight");
+            this.Stop(Translations.StopInventoryFull);
             return;
         }
 
         if (this.Drowning())
         {
-            this.Logger.LogWarning("Drowning. Stopping autoExplore.");
-            this.isEnable = false;
-            Msg.Say("regionAbortMove");
+            this.Stop(Translations.StopDrowning);
             return;
         }
 
-        if (this.playerCharacter.ai.status == AIAct.Status.Fail && this.state != State.Starting)
+        var currentAi = this.playerCharacter.ai;
+        if (currentAi.status == AIAct.Status.Fail && this.state != State.Starting)
         {
-            this.Logger.LogWarning("Current AIAct failed!. " + this.playerCharacter.ai.Name);
-            var currentAi = this.playerCharacter.ai;
-            var userCanceled = HookUserInteraction.UserCanceledAiActs.Contains(currentAi);
-            //this.Logger.LogWarning("UserCanceledAiActs: " + HookUserInteraction.UserCanceledAiActs.Count);
-
-            if (userCanceled)
+            if (HookUserInteraction.UserCanceledAiActs.Contains(currentAi))
             {
                 this.Logger.LogWarning("User canceled AIAct. Stopping autoExplore.");
                 this.isEnable = false;
                 return;
             }
 
-            if (!currentAi.IsMoveAI)
+            // Stays current until replaced; log once.
+            if (currentAi != this.lastFailedAi)
             {
-                this.Logger.LogWarning("Non-move AIAct failed. Stopping autoExplore.");
-                //this.Logger.LogWarning("AIAct: " + currentAi.child.Name);
-                //this.Logger.LogWarning("AIAct: " + currentAi.child.IsMoveAI);
-                //this.isEnable = false;
-                //return;
+                this.lastFailedAi = currentAi;
+                this.Logger.LogInfo("AIAct failed: " + currentAi.Name);
             }
         }
 
@@ -105,19 +123,20 @@ public class Plugin : BaseUnityPlugin
 
         this.RestoreHeldAfterEating();
 
-        if (!this.playerCharacter.ai.IsRunning)
+        var ai = this.playerCharacter.ai;
+        if (!ai.IsRunning || ai.IsIdle)
         {
-            //this.Logger.LogInfo("AIAct is not running.");
-            this.state = State.Idle;
-        }
-        if (this.playerCharacter.ai.IsIdle)
-        {
-            //this.Logger.LogInfo("AIAct is idle.");
+            if (this.state == State.Combat)
+                this.NoteCombatResult();
             this.state = State.Idle;
         }
 
+        if (this.playerCharacter.hp < this.lastPcHp)
+            this.stalledEnemies.Clear();
+        this.lastPcHp = this.playerCharacter.hp;
+
         var enemies = this.FindVisibleEnemies();
-        var shouldRest = this.AutoExplorerConfig.UseMeditation.Value && this.ShouldRest();
+        var shouldRest = this.AutoExplorerConfig.UseMeditation.Value && this.NeedsRest();
         var shouldEat = this.AutoExplorerConfig.HandleHunger.Value != AutoExplorerConfig.HungerMode.Ignore && this.IsHungry();
 
         var trap = this.AutoExplorerConfig.HandleTraps.Value ? this.actionFinder.FindTrap() : null;
@@ -126,7 +145,7 @@ public class Plugin : BaseUnityPlugin
         {
             case State.Exploring:
                 if (shouldEat) { this.HandleFood(); break; }
-                if (shouldRest) { this.HandleResting(); break; }
+                if (shouldRest && CanRestOn(this.currentPos, this.playerCharacter)) { this.Rest(); break; }
                 // Disarm a trap we walked up to mid-route (only when nothing to fight), so the path past it
                 // isn't blocked by the game refusing to step onto the trap. Combat keeps its own state/case.
                 if (trap != null && !enemies.Any()) { this.HandleTrap(trap); break; }
@@ -140,22 +159,29 @@ public class Plugin : BaseUnityPlugin
             case State.Idle:
                 if (enemies.Any()) { this.HandleCombat(enemies); break; }
                 if (shouldEat) { this.HandleFood(); break; }
-                if (shouldRest) { this.HandleResting(); break; }
+                if (shouldRest && this.TryRest()) break;
                 if (trap != null) { this.HandleTrap(trap); break; }
+                if (this.TryPickUpUnderfoot()) break;
                 if (this.AutoExplorerConfig.HandleChests.Value && this.TryHandleAdjacentChest()) break;
                 var actions = this.actionFinder.FindPotentialActions();
                 if (actions.Any()) { this.HandleActions(actions); break; }
                 if (this.AutoExplorerConfig.HandleChests.Value && this.TryHandleImpossibleChest()) break;
-                if (this.AutoExplorerConfig.StopOnUnusableShrine.Value && this.TryHandleUnusableShrine()) break;
-                if (this.AutoExplorerConfig.AutoDescend.Value && this.TryDescend()) break;
-                this.Logger.LogMessage("Nothing to do.");
-                Msg.Say("noTargetFound");
-                this.isEnable = false;
+                if (this.TryHandleUnusableShrine()) break;
+                if (this.AutoExplorerConfig.AutoDescend.Value && !AIActionFinder.IsOwnLand && this.TryDescend()) break;
+                this.Stop(Translations.StopNothingToDo);
                 break;
             default:
                 break;
         }
         //this.Logger.LogInfo("Current State is " + this.state);
+    }
+
+    private void Stop(string reason, params object[] args)
+    {
+        var text = string.Format(Translations.GetTranslation(reason), args);
+        this.Logger.LogWarning("Stopping autoExplore: " + text);
+        Msg.SayRaw(text);
+        this.isEnable = false;
     }
 
     private void HandleInput()
@@ -213,16 +239,32 @@ public class Plugin : BaseUnityPlugin
     // Used by AIActionFinder to emit profiling lines when AutoExplorerConfig.LogPerformance is on.
     internal void LogPerf(string message) => this.Logger.LogMessage(message);
 
-    private bool ShouldRest()
+    private bool NeedsRest()
     {
-        var wouldSuffocate = this.currentPos.cell.CanSuffocate() && !this.playerCharacter.HasElement(1252);
-        return
-            !wouldSuffocate
-               && (
-                   this.playerCharacter.hp * 100 < this.playerCharacter.MaxHP * this.AutoExplorerConfig.MinHP.Value
-                   || this.playerCharacter.mana.value * 100 < this.playerCharacter.mana.max * this.AutoExplorerConfig.MinMP.Value
-                   || this.playerCharacter.stamina.value <= 0
-                   );
+        return this.playerCharacter.hp * 100 < this.playerCharacter.MaxHP * this.AutoExplorerConfig.MinHP.Value
+               || this.playerCharacter.mana.value * 100 < this.playerCharacter.mana.max * this.AutoExplorerConfig.MinMP.Value
+               || this.playerCharacter.stamina.value <= 0;
+    }
+
+    // 1252 = water breathing.
+    public static bool CanRestOn(Point p, Chara c) => !p.cell.CanSuffocate() || c.HasElement(1252);
+
+    // Rests here or walks to the nearest dry tile; false if there is none.
+    private bool TryRest()
+    {
+        if (CanRestOn(this.currentPos, this.playerCharacter))
+        {
+            this.Rest();
+            return true;
+        }
+
+        var spot = this.actionFinder.FindNearestRestSpot();
+        if (spot == null)
+            return false;
+        this.Logger.LogMessage($"Can't rest underwater, moving to {spot}.");
+        this.playerCharacter.SetAIImmediate(new AI_Goto(spot, 0));
+        this.state = State.Resting;
+        return true;
     }
 
     private bool InventoryIsFull()
@@ -245,22 +287,18 @@ public class Plugin : BaseUnityPlugin
 
     private void HandleFood()
     {
-        if (this.AutoExplorerConfig.HandleHunger.Value == AutoExplorerConfig.HungerMode.StopAutoExplore
-            || this.playerCharacter.things.Find((Thing a) => this.playerCharacter.CanEat(a) && !a.c_isImportant) == null)
+        if (this.AutoExplorerConfig.HandleHunger.Value == AutoExplorerConfig.HungerMode.StopAutoExplore)
         {
-            this.Logger.LogWarning("Hungry. Stopping autoExplore.");
-            this.isEnable = false;
-            Msg.Say("daFood");
+            this.Stop(Translations.StopHungry);
             return;
         }
 
-        var food = this.playerCharacter.things.Find((Thing a) => this.playerCharacter.CanEat(a, true) && !a.c_isImportant, true);
+        var food = this.FindAutoEatFood();
         if (food == null)
         {
-            food = this.playerCharacter.things.Find((Thing a) => this.playerCharacter.CanEat(a, false) && !a.c_isImportant, true);
-        }
-        if (food == null)
+            this.Stop(Translations.StopNoFood);
             return;
+        }
 
         // AI_Eat holds the food in hand (HoldCard), which stows whatever the player was holding (e.g. a
         // pickaxe) back into the pack and leaves the hand empty once eating finishes. Remember it so
@@ -273,6 +311,15 @@ public class Plugin : BaseUnityPlugin
         var ai = new AI_Eat() { target = food };
         this.playerCharacter.SetAIImmediate(ai);
         this.state = State.Resting;
+    }
+
+    // Prefer ready-to-eat food, then food that still needs prep. Each candidate must pass AI_Eat's own
+    // IsValidTarget so the eat action will accept it.
+    private Thing? FindAutoEatFood()
+    {
+        var probe = new AI_Eat { owner = this.playerCharacter };
+        return this.playerCharacter.things.Find((Thing a) => this.playerCharacter.CanEat(a, true) && probe.IsValidTarget(a) && !a.c_isImportant, true)
+            ?? this.playerCharacter.things.Find((Thing a) => this.playerCharacter.CanEat(a, false) && probe.IsValidTarget(a) && !a.c_isImportant, true);
     }
 
     // AI_Eat takes the held item out of the hand to eat. Once eating has finished, put it back so the
@@ -307,23 +354,55 @@ public class Plugin : BaseUnityPlugin
         if (this.AutoExplorerConfig.HandleFighting.Value == false)
         {
             this.state = State.Finished;
-            this.isEnable = false;
+            this.Stop(Translations.StopEnemyInSight, enemies[0].Name);
+            return;
+        }
+        if (this.IsBelowCombatHealthLimit())
+        {
+            this.Stop(Translations.StopLowHealth);
             return;
         }
         var nearestEnemy = enemies.OrderBy(enemy => enemy.pos.Distance(this.currentPos)).First();
         this.Logger.LogMessage($"Current enemies: {enemies.Count()}");
+        this.combatStartHp.Clear();
+        foreach (var enemy in enemies)
+            this.combatStartHp[enemy] = enemy.hp;
         EClass.pc.SetAIImmediate(new GoalAutoCombat(nearestEnemy));
         this.state = State.Combat;
     }
 
+    // The game's auto-combat abort checks (AM_Adv). Restarting combat would reset the half-HP baseline.
+    private bool IsBelowCombatHealthLimit()
+    {
+        var pc = this.playerCharacter;
+        var combat = EClass.game.config.autoCombat;
+        var hp = pc.Evalue(1421) > 0 ? pc.hp + pc.mana.value : pc.hp;
+        return pc.IsCriticallyWounded()
+               || (combat.abortOnHalfHP && hp < EClass.player.autoCombatStartHP / 2)
+               || (combat.abortOnAllyDying && pc.party.IsCriticallyWounded());
+    }
+
+    private void NoteCombatResult()
+    {
+        if (this.combatStartHp.All(e => !e.Key.isDead && e.Key.hp == e.Value))
+        {
+            foreach (var e in this.combatStartHp)
+            {
+                this.Logger.LogMessage($"Combat against {e.Key.Name} made no progress, skipping it for now.");
+                this.stalledEnemies[e.Key] = e.Value;
+            }
+        }
+        this.combatStartHp.Clear();
+    }
+
+    private bool IsStalled(Chara enemy)
+        => this.stalledEnemies.TryGetValue(enemy, out var hp) && hp == enemy.hp && enemy.Dist(this.playerCharacter) > 1;
+
     private List<Chara> FindVisibleEnemies()
     {
-        var map = ELayer._map;
-        var currentFov = this.playerCharacter.fov.ListPoints();
-        var allChars = map.charas.ToList();
-        var currentCharas = allChars.Where(chara => currentFov.Contains(chara.pos)).ToList();
-        var enemies = currentCharas.FindAll(chara => chara.hostility == Hostility.Enemy);
-        return enemies;
+        return ELayer._map.charas
+            .Where(chara => chara.hostility == Hostility.Enemy && this.playerCharacter.CanSee(chara) && !this.IsStalled(chara))
+            .ToList();
     }
 
     private void HandleActions(List<AIAct> acts)
@@ -337,14 +416,41 @@ public class Plugin : BaseUnityPlugin
     private void HandleTrap(Card trap)
     {
         this.Logger.LogMessage("Handling trap " + trap.Name);
-        if (this.currentPos.Distance(trap.pos) == 1)
-            (trap.trait as TraitTrap)!.TryDisarmTrap(this.playerCharacter);
-        else
+        // Same as clicking "Disarm": takes a turn, can trigger the trap, walks over if out of reach.
+        var plan = new ActPlan { ignoreAddCondition = true };
+        plan.pos.Set(trap.pos);
+        trap.trait.TrySetAct(plan);
+        var disarm = plan.list.FirstOrDefault(item => item.act is DynamicAct act && act.id == "actDisarm");
+        if (disarm == null)
+            return;
+        this.playerCharacter.SetNoGoal(); // Perform returns true (turn done) only without a running AI
+        if (disarm.Perform())
+            EClass.player.EndTurn();
+        this.state = State.Disarming;
+    }
+
+    // The game only auto-picks on stepping onto a tile, so items landing underfoot are never picked.
+    private bool TryPickUpUnderfoot()
+    {
+        if (!this.currentPos.HasThing)
+            return false;
+        var picked = false;
+        foreach (var thing in this.currentPos.Things.ToArray())
         {
-            var Ai = new AI_Goto(trap, 1, false, false);
-            this.playerCharacter.SetAIImmediate(Ai);
+            if (thing.placeState != PlaceState.roaming || !this.actionFinder.CanPick(thing))
+                continue;
+            this.playerCharacter.Pick(thing);
+            if (!thing.isDestroyed && thing.parent == ELayer._zone)
+            {
+                this.Logger.LogMessage($"Couldn't pick up {thing.Name}, skipping it.");
+                this.actionFinder.SkipPickup(thing);
+            }
+            else
+            {
+                picked = true;
+            }
         }
-        this.state = State.Exploring;
+        return picked;
     }
 
     // Acts on a chest the moment we're standing next to it (the explore loop walks us adjacent via
@@ -394,9 +500,8 @@ public class Plugin : BaseUnityPlugin
             return true;
         }
 
-        this.Logger.LogWarning("Chest lock too hard to pick. Stopping autoExplore.");
         chest.trait.TryOpenLock(this.playerCharacter, true);
-        this.isEnable = false;
+        this.Stop(Translations.StopChestTooHard, chest.Name);
         return true;
     }
 
@@ -417,9 +522,7 @@ public class Plugin : BaseUnityPlugin
             return true;
         }
 
-        this.Logger.LogWarning("Reached a shrine we can't auto-use. Stopping autoExplore.");
-        Msg.SayRaw(shrine.Name);
-        this.isEnable = false;
+        this.Stop(Translations.StopAtShrine, shrine.Name);
         return true;
     }
 
@@ -480,7 +583,7 @@ public class Plugin : BaseUnityPlugin
         return false;
     }
 
-    private void HandleResting()
+    private void Rest()
     {
         this.Logger.LogMessage("Resting");
         var hasBed = this.playerCharacter.things.Find<TraitBed>() != null;
@@ -504,6 +607,7 @@ public class Plugin : BaseUnityPlugin
         Idle,
         Exploring,
         Combat,
+        Disarming,
         Resting,
         Finished
     }

@@ -1,60 +1,45 @@
 ﻿using BepInEx.Configuration;
-using System;
 using System.Collections.Generic;
-using System.Text;
 
 namespace Elin_AutoExplore
 {
-    public class IgnoreList 
+    public class IgnoreList
     {
-        private readonly ConfigEntry<string> gatheringExclusionConfigList;
-        private readonly ConfigEntry<string> miningExclusionConfigList;
-        private HashSet<string> gatheringExclusionList;
-        private HashSet<string> miningExclusionList;
-
-        public IgnoreList(ConfigEntry<string> gatheringExclusionList, ConfigEntry<string> miningExclusionList)
+        public IgnoreList(ConfigEntry<string> gathering, ConfigEntry<string> mining, ConfigEntry<string> pickup)
         {
-            this.gatheringExclusionConfigList = gatheringExclusionList;
-            this.miningExclusionConfigList = miningExclusionList;
-            this.gatheringExclusionList = new HashSet<string>(this.gatheringExclusionConfigList.Value.TrimStart(',').Split(','));
-            this.miningExclusionList = new HashSet<string>(this.miningExclusionConfigList.Value.TrimStart(',').Split(','));
+            this.Gathering = new NameList(gathering);
+            this.Mining = new NameList(mining);
+            this.Pickup = new NameList(pickup);
         }
 
-        public bool IsIgnoredFromGathering(string name)
+        public NameList Gathering { get; }
+        public NameList Mining { get; }
+        public NameList Pickup { get; }
+
+        public class NameList
         {
+            private readonly ConfigEntry<string> config;
+            private readonly Dictionary<string, string> names;
 
-            return this.gatheringExclusionList.Contains(name);
+            public NameList(ConfigEntry<string> config)
+            {
+                this.config = config;
+                this.names = IgnoreNames.Parse(config.Value);
+            }
+
+            public bool Contains(string name) => this.names.ContainsKey(IgnoreNames.Key(name));
+
+            public void Add(string name)
+            {
+                this.names[IgnoreNames.Key(name)] = name.Trim();
+                this.config.Value = string.Join(",", this.names.Values);
+            }
+
+            public void Remove(string name)
+            {
+                this.names.Remove(IgnoreNames.Key(name));
+                this.config.Value = string.Join(",", this.names.Values);
+            }
         }
-
-        public bool IsIgnoredFromMining(string name)
-        {
-            return this.miningExclusionList.Contains(name);
-        }
-
-        public void AddToGatheringIgnoreList(string name)
-        {
-            this.gatheringExclusionList.Add(name);
-            this.gatheringExclusionConfigList.Value = string.Join(",", this.gatheringExclusionList);
-        }
-
-        public void AddToMiningIgnoreList(string name)
-        {
-            this.miningExclusionList.Add(name);
-            this.miningExclusionConfigList.Value = string.Join(",", this.miningExclusionList);
-        }
-
-        public void RemoveFromGatheringIgnoreList(string name)
-        {
-            this.gatheringExclusionList.Remove(name);
-            this.gatheringExclusionConfigList.Value = string.Join(",", this.gatheringExclusionList);
-        }
-
-        public void RemoveFromMiningIgnoreList(string name)
-        {
-            this.miningExclusionList.Remove(name);
-            this.miningExclusionConfigList.Value = string.Join(",", this.miningExclusionList);
-        }
-
-
     }
 }

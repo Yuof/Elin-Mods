@@ -19,11 +19,13 @@
     [*][b]Auto-mining[/b]
     [*][b]Auto-meditation[/b]
     [*][b]Auto-sleep[/b]
-    [*][b]Auto-shrine handling[/b] (stops next to material/armor shrines so you can use them manually)
+    [*][b]Auto-shrine handling[/b] (can stop next to material (hammer) and/or armor shrines so you can use them manually)
     [*][b]Auto-god-statue handling[/b]
     [*][b]Auto-chest looting (lockpicks and loots containers, e.g. boss chests)[/b]
     [*][b]Auto-food consumption[/b]
     [*][b]Auto-descend to the next floor when the current one is cleared (opens boss-locked staircases)[/b] (thank you to 'Miho' for the idea)
+    [*][b]Works on your own land[/b] (opt-in): gathers loose items, harvests wild plants and mines natural walls on your home/meadow, never anything you built or planted
+    [*][b]Walks past trolleys[/b] instead of getting carried along the rails
     [/list]
 
     [h2]Controls[/h2]
@@ -41,8 +43,10 @@
     Configurable via the in-game rightlick menu(press shift) or directly in the config file:
     [list]
     [*]Add or remove items from the gathering exclusion list.
-    [*]Add or remove items from the mining exclusion list.
+    [*]Add or remove items from the mining exclusion list (walls and ore veins).
+    [*]Add or remove items from the pickup exclusion list (e.g. rocks, tufts of grass) — they stay on the ground while AutoExplore runs.
     [/list]
+    Names are not case sensitive. Ore veins count as mining: hold a pickaxe and use Mine mode for them.
     
     [*]Keybinds available for moving up or down stairs.
     [/list]
@@ -61,15 +65,16 @@
     Customizable settings include:
     [list]
     [*]Enable/disable fighting
-    [*]Enable/disable trap handling
+    [*]Enable/disable trap disarming (when off, it walks around visible traps instead)
     [*]Enable/disable meditating
     [*]Enable/disable harvesting
     [*]Enable/disable mining
     [*]Enable/disable handling of shrines
-    [*]Enable/disable stopping next to material/armor shrines (which can't be auto-used) for manual use
+    [*]Enable/disable stopping next to material (hammer) shrines and armor shrines (which can't be auto-used) for manual use, separately
     [*]Enable/disable handling of god statues
     [*]Enable/disable chest lockpicking and looting
     [*]Enable/disable auto-descend when the floor is cleared
+    [*]Enable/disable working on your own land
     [*]Enable/disable handling of eating food
     [*]Set meditation thresholds
     [*]Set stamina thresholds
@@ -86,6 +91,7 @@
     [h2]Notes[/h2]
     [list]
     [*]The mod won't explore unreachable rooms.
+    [*]When AutoExplore stops, the message log says why (hungry with no food, too heavy, fighting off, ...).
     [*]If you are too tired to meditate, the mod will use a carried bed to prevent falling asleep.
     [/list]
 
@@ -96,5 +102,5 @@
     [/list]
 
   </description>
-	<version>0.23.313</version>
+	<version>0.23.355</version>
 </Meta>

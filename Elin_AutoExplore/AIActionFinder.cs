@@ -12,6 +12,17 @@ namespace Elin_AutoExplore
         private MapBounds currentBounds => ELayer._map.bounds;
 
         private AutoExplorerConfig config = Plugin.Instance.AutoExplorerConfig;
+        private static IgnoreList Ignore => Plugin.Instance.IgnoreList;
+
+        // Home, meadow, camps: only loose items, wild plants and natural walls are touched.
+        public static bool IsOwnLand => ELayer._zone.IsPlayerFaction;
+
+        // Pickups that failed; skipped until the zone changes.
+        private readonly HashSet<Thing> skippedPickups = new HashSet<Thing>();
+
+        public void ResetForNewZone() => this.skippedPickups.Clear();
+
+        public void SkipPickup(Thing thing) => this.skippedPickups.Add(thing);
 
         // One reachability flood replaces the old per-tile A* reachability checks. It is recomputed at
         // most once per frame (cached by Time.frameCount): every Find* call within a single Update reuses
@@ -141,12 +152,30 @@ namespace Elin_AutoExplore
                 }
                 return false;
             });
+            // An early stop leaves a partial flood; force the next query to re-flood.
+            if (found != null) this._floodFrame = -1;
             if (sw != null)
             {
                 sw.Stop();
                 Plugin.Instance.LogPerf($"[perf] early-exit decision: {sw.Elapsed.TotalMilliseconds:F3} ms, settled {settled} cells, found={(found != null)}");
             }
             return found != null ? new List<AIAct> { found } : new List<AIAct>();
+        }
+
+        public Point? FindNearestRestSpot()
+        {
+            var map = ELayer._map;
+            int size = map.Size;
+            Point? found = null;
+            this._flood.Run(new MapFloodGrid(map, this.playerCharacter), this.currentPos.x, this.currentPos.z, (key, dist) =>
+            {
+                var p = new Point(key % size, key / size);
+                if (!Plugin.CanRestOn(p, this.playerCharacter)) return false;
+                found = p;
+                return true;
+            });
+            this._floodFrame = -1; // partial flood
+            return found;
         }
 
         // dist-0 actions where the player stands on the (reachable, walkable) cell c: explore an unseen
@@ -166,7 +195,7 @@ namespace Elin_AutoExplore
                 }
             }
 
-            if (this.config.HandleShrines.Value && !c.IsHidden && c.HasThing)
+            if (this.config.HandleShrines.Value && !IsOwnLand && !c.IsHidden && c.HasThing)
             {
                 foreach (var thing in c.Things.ToArray())
                 {
@@ -190,29 +219,13 @@ namespace Elin_AutoExplore
         {
             if (!this.MarkApproach(this.Key(t))) return null;
 
-            if (this.config.HandleMineables.Value && TaskMine.CanMine(t, this.playerCharacter.Tool)
-                && !Plugin.Instance.IgnoreList.IsIgnoredFromMining(t.cell.GetBlockName()))
-            {
-                var task = new TaskMine() { pos = t.Copy() };
-                task.SetTarget(this.playerCharacter);
-                if (!task.IsTooHard) return task;
-            }
+            var mine = this.GetMineTask(t);
+            if (mine != null) return mine;
 
-            if (this.config.HandleHarvestables.Value && (t.HasObj || t.HasThing))
-            {
-                var task = TaskHarvest.TryGetAct(ELayer.pc, t);
-                if (task != null)
-                {
-                    var name = task.IsObj ? task.pos.cell.sourceObj.GetName() : task.target.Name;
-                    if (!Plugin.Instance.IgnoreList.IsIgnoredFromGathering(name))
-                    {
-                        task.SetTarget(this.playerCharacter);
-                        if (!task.IsTooHard) return task;
-                    }
-                }
-            }
+            var harvest = this.GetHarvestTask(t);
+            if (harvest != null) return harvest;
 
-            if (this.config.HandleStatues.Value && !t.IsHidden && t.HasThing)
+            if (this.config.HandleStatues.Value && !IsOwnLand && !t.IsHidden && t.HasThing)
             {
                 foreach (var thing in t.Things.ToArray())
                 {
@@ -225,7 +238,7 @@ namespace Elin_AutoExplore
                 }
             }
 
-            if (this.config.HandleChests.Value && !t.IsHidden && t.HasThing)
+            if (this.config.HandleChests.Value && !IsOwnLand && !t.IsHidden && t.HasThing)
             {
                 foreach (var thing in t.Things.ToArray())
                 {
@@ -276,23 +289,14 @@ namespace Elin_AutoExplore
         public List<AIAct> FindHarvestables()
         {
             var tasks = new List<AIAct>();
-            if (!this.config.HandleHarvestables.Value) return tasks;
+            if (!this.config.HandleHarvestables.Value && !this.config.HandleMineables.Value) return tasks;
             this.currentBounds.ForeachPoint(point =>
             {
-                if (!point.IsInBounds || (!point.HasObj && !point.HasThing))
+                if (!point.IsInBounds || !this.IsPointReachable(point, 1))
                     return;
-                var task = TaskHarvest.TryGetAct(ELayer.pc, point);
+                var task = this.GetHarvestTask(point);
                 if (task != null)
-                {
-                    var targetName = task.IsObj ? task.pos.cell.sourceObj.GetName() : task.target.Name;
-                    if (Plugin.Instance.IgnoreList.IsIgnoredFromGathering(targetName))
-                        return;
-                    if (!this.IsPointReachable(point, 1))
-                        return;
-                    task.SetTarget(this.playerCharacter);
-                    if (!task.IsTooHard)
-                        tasks.Add(task);
-                }
+                    tasks.Add(task);
             });
             return tasks;
         }
@@ -303,22 +307,63 @@ namespace Elin_AutoExplore
             if (!this.config.HandleMineables.Value) return tasks;
             this.currentBounds.ForeachPoint(point =>
             {
-                if (!point.IsInBounds)
+                if (!point.IsInBounds || !this.IsPointReachable(point, 1))
                     return;
-                var canMine = TaskMine.CanMine(point, this.playerCharacter.Tool);
-                if (canMine)
-                {
-                    if (Plugin.Instance.IgnoreList.IsIgnoredFromMining(point.cell.GetBlockName()))
-                        return;
-                    if (!this.IsPointReachable(point, 1))
-                        return;
-                    var task = new TaskMine() { pos = point.Copy() };
-                    task.SetTarget(this.playerCharacter);
-                    if (!task.IsTooHard)
-                        tasks.Add(task);
-                }
+                var task = this.GetMineTask(point);
+                if (task != null)
+                    tasks.Add(task);
             });
             return tasks;
+        }
+
+        private TaskMine? GetMineTask(Point p)
+        {
+            if (!this.config.HandleMineables.Value || !TaskMine.CanMine(p, this.playerCharacter.Tool))
+                return null;
+            if (IsOwnLand && p.cell.isModified)
+                return null;
+            if (Ignore.Mining.Contains(p.cell.GetBlockName()))
+                return null;
+            var task = new TaskMine() { pos = p.Copy() };
+            task.SetTarget(this.playerCharacter);
+            return task.IsTooHard ? null : task;
+        }
+
+        // Mining-skill harvests (ore veins, rocks) follow the mining toggle.
+        private TaskHarvest? GetHarvestTask(Point p)
+        {
+            if (!p.HasObj && !p.HasThing)
+                return null;
+            var task = TaskHarvest.TryGetAct(this.playerCharacter, p);
+            if (task == null)
+                return null;
+            task.SetTarget(this.playerCharacter);
+            var enabled = IsMiningHarvest(task) ? this.config.HandleMineables.Value : this.config.HandleHarvestables.Value;
+            if (!enabled || IsIgnored(task))
+                return null;
+            if (IsOwnLand && !CanHarvestOnOwnLand(task))
+                return null;
+            return task.IsTooHard ? null : task;
+        }
+
+        // Wild map objects only; no items (hammer would disassemble furniture).
+        private static bool CanHarvestOnOwnLand(TaskHarvest task)
+        {
+            var cell = task.pos.cell;
+            return task.IsObj && !cell.isModified && !cell.IsFarmField && ELayer._map.TryGetPlant(cell) == null;
+        }
+
+        public static string HarvestName(TaskHarvest task)
+            => task.IsObj ? task.pos.cell.sourceObj.GetName() : task.target.Name;
+
+        // Requires SetTarget (sets idEle).
+        public static bool IsMiningHarvest(TaskHarvest task) => task.idEle == SKILL.mining;
+
+        // Gathering-list names still skip mining harvests.
+        public static bool IsIgnored(TaskHarvest task)
+        {
+            var name = HarvestName(task);
+            return Ignore.Gathering.Contains(name) || (IsMiningHarvest(task) && Ignore.Mining.Contains(name));
         }
 
         public AIAct? FindStairs(bool down = true)
@@ -388,7 +433,7 @@ namespace Elin_AutoExplore
         public List<AIAct> FindShrines()
         {
             var tasks = new List<AIAct>();
-            if (!this.config.HandleShrines.Value) return tasks;
+            if (!this.config.HandleShrines.Value || IsOwnLand) return tasks;
             this.currentBounds.ForeachPoint(point =>
             {
                 if (!point.IsHidden && !point.IsBlocked && point.HasThing && this.IsPointReachable(point))
@@ -421,12 +466,11 @@ namespace Elin_AutoExplore
         public static bool IsManualShrine(TraitShrine trait)
             => trait.Shrine.id == "material" || trait.Shrine.id == "armor";
 
-        // Reachable, usable shrines we can't auto-use (material/armor). Used by the "stop next to it" flow
-        // so the player can use them manually. Empty unless StopOnUnusableShrine is on.
+        // Material/armor shrines to stop next to, per their toggles.
         public List<Thing> FindUnusableShrines()
         {
             var shrines = new List<Thing>();
-            if (!this.config.StopOnUnusableShrine.Value) return shrines;
+            if ((!this.config.StopAtMaterialShrine.Value && !this.config.StopAtArmorShrine.Value) || IsOwnLand) return shrines;
             this.currentBounds.ForeachPoint(point =>
             {
                 if (point.IsHidden || point.IsBlocked || !point.HasThing || !this.IsPointReachable(point))
@@ -435,7 +479,7 @@ namespace Elin_AutoExplore
                 {
                     if (thing.GetRootCard().placeState == PlaceState.installed
                         && thing.trait is TraitShrine trait
-                        && IsManualShrine(trait)
+                        && this.ShouldStopAtShrine(trait)
                         && trait.CanUse(this.playerCharacter))
                     {
                         shrines.Add(thing);
@@ -445,10 +489,17 @@ namespace Elin_AutoExplore
             return shrines;
         }
 
+        private bool ShouldStopAtShrine(TraitShrine trait) => trait.Shrine.id switch
+        {
+            "material" => this.config.StopAtMaterialShrine.Value,
+            "armor" => this.config.StopAtArmorShrine.Value,
+            _ => false,
+        };
+
         public List<AIAct> FindStatues()
         {
             var tasks = new List<AIAct>();
-            if (!this.config.HandleStatues.Value) return tasks;
+            if (!this.config.HandleStatues.Value || IsOwnLand) return tasks;
             this.currentBounds.ForeachPoint(point =>
             {
                 // Statues block their own cell, so we can't path onto it; only require a reachable
@@ -483,7 +534,7 @@ namespace Elin_AutoExplore
         public List<Thing> FindChests()
         {
             var chests = new List<Thing>();
-            if (!this.config.HandleChests.Value) return chests;
+            if (!this.config.HandleChests.Value || IsOwnLand) return chests;
             this.currentBounds.ForeachPoint(point =>
             {
                 if (point.IsHidden || !point.HasThing || !this.CanReach(point, 1))
@@ -540,28 +591,22 @@ namespace Elin_AutoExplore
             return skill > chest.c_lockLv;
         }
 
-        // Runs every frame from Plugin.Update, so check the cheap trap predicate BEFORE the reachability
-        // flood: only pay for the flood when an actual disarmable trap is in view (rare), instead of for
-        // every visible tile that merely has a thing on it.
+        // Runs every frame: cheap filter first, path-check only the (rare) traps found.
         public Card? FindTrap()
         {
-            var currentFov = this.playerCharacter.fov.ListPoints();
-            currentFov = currentFov.OrderBy(p => p.Distance(this.currentPos)).ToList();
-            foreach (var point in currentFov)
+            if (IsOwnLand) return null;
+            var traps = new List<Thing>();
+            foreach (var point in this.playerCharacter.fov.ListPoints())
             {
                 if (point.IsHidden || point.IsBlocked || !point.HasThing)
                     continue;
                 foreach (var thing in point.Things)
                 {
-                    if (thing.GetRootCard().placeState == PlaceState.installed
-                        && thing.trait is TraitTrap trait && trait.CanDisarmTrap
-                        && this.IsReachableAStar(point))
-                    {
-                        return thing.GetRootCard();
-                    }
+                    if (thing.placeState == PlaceState.installed && thing.trait is TraitTrap trait && trait.CanDisarmTrap)
+                        traps.Add(thing);
                 }
             }
-            return null;
+            return traps.OrderBy(t => t.pos.Distance(this.currentPos)).FirstOrDefault(t => this.IsReachableAStar(t.pos));
         }
 
         // Reachability now comes from the single per-frame flood instead of a per-call A*. For distance 0
@@ -599,78 +644,49 @@ namespace Elin_AutoExplore
 
         public bool CanPick(Thing thing, bool fromContainer = false)
         {
-            if (thing.isDestroyed)
-            {
+            if (thing.isDestroyed || thing.GetRootCard().isDestroyed)
                 return false;
-            }
-
-            Card rootCard = thing.GetRootCard();
-            if (rootCard.isDestroyed)
-            {
+            if (thing.isNPCProperty || thing.ignoreAutoPick || this.skippedPickups.Contains(thing))
                 return false;
-            }
-
-            if (this.playerCharacter.things.IsFull(thing))
-            {
+            if (IsIgnoredPickup(thing))
                 return false;
-            }
-
-            if (thing.isNPCProperty)
-            {
+            if (!this.playerCharacter.things.GetDest(thing).IsValid)
                 return false;
-            }
+            if (!thing.isThing || (!fromContainer && thing.placeState != PlaceState.roaming))
+                return true;
+            return PassesAutoPickFilter(thing);
+        }
 
-            if (thing.ignoreAutoPick)
-            {
+        // Plain name ("soil") or displayed name ("chunk of soil").
+        public static bool IsIgnoredPickup(Thing thing)
+            => Ignore.Pickup.Contains(thing.GetName(NameStyle.Simple)) || Ignore.Pickup.Contains(PickupName(thing));
+
+        public static string PickupName(Thing thing) => thing.GetName(NameStyle.FullNoArticle, 1);
+
+        // Copy of the game's step-pickup filter, which is inlined in Chara._Move and not callable.
+        private static bool PassesAutoPickFilter(Thing thing)
+        {
+            if (!EClass.core.config.game.advancedMenu)
+                return true;
+            var dataPick = EClass.player.dataPick;
+            if ((dataPick.noRotten && thing.IsDecayed) || (dataPick.onlyRottable && thing.trait.Decay == 0))
                 return false;
-            }
-
-            if (thing.isThing && (fromContainer || thing.placeState == PlaceState.roaming) && !thing.ignoreAutoPick)
+            if (dataPick.userFilter)
             {
-                if (EClass.core.config.game.advancedMenu)
+                switch (dataPick.IsFilterPass(thing.GetName(NameStyle.Full, 1)))
                 {
-                    Window.SaveData dataPick = EClass.player.dataPick;
-                    ContainerFlag containerFlag = thing.category.GetRoot().id.ToEnum<ContainerFlag>(true);
-                    if (containerFlag == ContainerFlag.none)
-                    {
-                        containerFlag = ContainerFlag.other;
-                    }
-                    if ((!dataPick.noRotten || !thing.IsDecayed) && (!dataPick.onlyRottable || thing.trait.Decay != 0))
-                    {
-                        if (dataPick.userFilter)
-                        {
-                            Window.SaveData.FilterResult filterResult = dataPick.IsFilterPass(thing.GetName(NameStyle.Full, 1));
-                            if (filterResult == Window.SaveData.FilterResult.Block)
-                            {
-                                return false;
-                            }
-                            if (filterResult == Window.SaveData.FilterResult.PassWithoutFurtherTest)
-                            {
-                                return true;
-                            }
-                        }
-                        if (dataPick.advDistribution)
-                        {
-                            using HashSet<int>.Enumerator enumerator4 = dataPick.cats.GetEnumerator();
-                            while (enumerator4.MoveNext())
-                            {
-                                int num4 = enumerator4.Current;
-                                if (thing.category.uid == num4)
-                                {
-                                    return true;
-                                }
-                            }
-                            return false;
-                        }
-                        if (!dataPick.flag.HasFlag(containerFlag))
-                        {
-                            return true;
-                        }
-                    }
+                    case Window.SaveData.FilterResult.PassWithoutFurtherTest:
+                        return true;
+                    case Window.SaveData.FilterResult.Block:
+                        return false;
                 }
             }
-
-            return true;
+            if (dataPick.advDistribution)
+                return dataPick.cats.Contains(thing.category.uid);
+            var containerFlag = thing.category.GetRoot().id.ToEnum<ContainerFlag>(true);
+            if (containerFlag == ContainerFlag.none)
+                containerFlag = ContainerFlag.other;
+            return !dataPick.flag.HasFlag(containerFlag);
         }
     }
 }

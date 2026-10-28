@@ -13,6 +13,7 @@
     <Compile Include="..\Elin_AutoExplore\Flood\IFloodGrid.cs" Link="Flood\IFloodGrid.cs" />
     <Compile Include="..\Elin_AutoExplore\Flood\FloodResult.cs" Link="Flood\FloodResult.cs" />
     <Compile Include="..\Elin_AutoExplore\Flood\Dijkstra.cs" Link="Flood\Dijkstra.cs" />
+    <Compile Include="..\Elin_AutoExplore\IgnoreNames.cs" Link="IgnoreNames.cs" />
   </ItemGroup>
 
   <ItemGroup>

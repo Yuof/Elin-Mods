@@ -39,7 +39,7 @@ namespace Elin_AutoExplore.Flood
             byte c = _blockedCache[idx];
             if (c == 0)
             {
-                c = _map.cells[x, z].IsPathBlocked(_walker, Move) ? (byte)2 : (byte)1;
+                c = CellPath.IsPathBlocked(_map.cells[x, z], _walker, Move) ? (byte)2 : (byte)1;
                 _blockedCache[idx] = c;
             }
             return c == 2;
