@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 
 namespace Elin_AutoExplore
 {
@@ -34,6 +35,17 @@ namespace Elin_AutoExplore
                     names[key] = part.Trim();
             }
             return names;
+        }
+
+        // Keys containing '*' as one regex; '*' matches any text.
+        public static Regex? Wildcards(IEnumerable<string> keys)
+        {
+            var patterns = keys.Where(k => k.Contains('*'))
+                .Select(k => Regex.Escape(k).Replace(@"\*", ".*"))
+                .ToList();
+            return patterns.Count == 0
+                ? null
+                : new Regex("^(?:" + string.Join("|", patterns) + ")$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         }
     }
 }

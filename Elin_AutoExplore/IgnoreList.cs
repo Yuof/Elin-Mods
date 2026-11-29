@@ -1,5 +1,6 @@
 ﻿using BepInEx.Configuration;
 using System.Collections.Generic;
+using System.Text.RegularExpressions;
 
 namespace Elin_AutoExplore
 {
@@ -20,14 +21,20 @@ namespace Elin_AutoExplore
         {
             private readonly ConfigEntry<string> config;
             private readonly Dictionary<string, string> names;
+            private readonly Regex? wildcards;
 
             public NameList(ConfigEntry<string> config)
             {
                 this.config = config;
                 this.names = IgnoreNames.Parse(config.Value);
+                this.wildcards = IgnoreNames.Wildcards(this.names.Keys);
             }
 
-            public bool Contains(string name) => this.names.ContainsKey(IgnoreNames.Key(name));
+            public bool Contains(string name)
+            {
+                var key = IgnoreNames.Key(name);
+                return this.names.ContainsKey(key) || this.wildcards?.IsMatch(key) == true;
+            }
 
             public void Add(string name)
             {

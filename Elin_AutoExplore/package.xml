@@ -46,7 +46,7 @@
     [*]Add or remove items from the mining exclusion list (walls and ore veins).
     [*]Add or remove items from the pickup exclusion list (e.g. rocks, tufts of grass) — they stay on the ground while AutoExplore runs.
     [/list]
-    Names are not case sensitive. Ore veins count as mining: hold a pickaxe and use Mine mode for them.
+    Names are not case sensitive. Use * as a wildcard, e.g. *hammer* (anything with "hammer" in its name) or ☆* (all miracle and godly items). Ore veins count as mining: hold a pickaxe and use Mine mode for them.
     
     [*]Keybinds available for moving up or down stairs.
     [/list]
@@ -102,5 +102,5 @@
     [/list]
 
   </description>
-	<version>0.23.355</version>
+	<version>0.23.362</version>
 </Meta>

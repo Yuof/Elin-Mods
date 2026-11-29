@@ -37,9 +37,9 @@ namespace Elin_AutoExplore
             this.LogPerformance = config.Bind("Debug", "LogPerformance", false, "Log reachability-flood and decision-cycle timings to the BepInEx console (for profiling on large maps).");
             this.UseEarlyExitFlood = config.Bind("Performance", "UseEarlyExitFlood", true, "Stop the reachability flood at the nearest actionable target instead of flooding the whole map (much faster on large maps). Disable only if you suspect it is missing reachable targets.");
 
-            this.GatheringRestrictionList = config.Bind("Restrictions", "GatheringRestrictionList", "wreck,chemicals,wall frame,debris,moss grass,a vine,pebble,stalagmite,chunk", "Comma separated list of things to ignore when harvesting. Not case sensitive.");
-            this.MiningRestrictionList = config.Bind("Restrictions", "MiningRestrictionList", "metal block(copper),soil block(soil),soil block covered with vines (soil)", "Comma separated list of things to ignore when mining (walls and ore veins). Not case sensitive.");
-            this.PickupRestrictionList = config.Bind("Restrictions", "PickupRestrictionList", "", "Comma separated list of items autoexplore never picks up (e.g. rock,tuft of grass). Not case sensitive.");
+            this.GatheringRestrictionList = config.Bind("Restrictions", "GatheringRestrictionList", "wreck,chemicals,wall frame,debris,moss grass,a vine,pebble,stalagmite,chunk", "Comma separated list of things to ignore when harvesting. Not case sensitive. * matches any text (e.g. *hammer*).");
+            this.MiningRestrictionList = config.Bind("Restrictions", "MiningRestrictionList", "metal block(copper),soil block(soil),soil block covered with vines (soil)", "Comma separated list of things to ignore when mining (walls and ore veins). Not case sensitive. * matches any text (e.g. *hammer*).");
+            this.PickupRestrictionList = config.Bind("Restrictions", "PickupRestrictionList", "", "Comma separated list of items autoexplore never picks up (e.g. rock,tuft of grass). Not case sensitive. * matches any text (e.g. *hammer*).");
         }
 
 

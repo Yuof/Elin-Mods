@@ -27,4 +27,17 @@ public class IgnoreNamesTests
         Assert.True(names.ContainsKey(IgnoreNames.Key("soil block (soil)")));
         Assert.Equal("a vine", names[IgnoreNames.Key("vine")]);
     }
+
+    [Fact]
+    public void Wildcards_MatchAnyText()
+    {
+        var names = IgnoreNames.Parse("wreck,*hammer*,godly *, a.b*");
+        var re = IgnoreNames.Wildcards(names.Keys)!;
+        Assert.Matches(re, IgnoreNames.Key("Godly Long Sword"));
+        Assert.Matches(re, IgnoreNames.Key("a stupid hammer of doom"));
+        Assert.Matches(re, IgnoreNames.Key("a.bc"));
+        Assert.DoesNotMatch(re, IgnoreNames.Key("axbc"));
+        Assert.DoesNotMatch(re, IgnoreNames.Key("wreck"));
+        Assert.Null(IgnoreNames.Wildcards(IgnoreNames.Parse("wreck,pebble").Keys));
+    }
 }
