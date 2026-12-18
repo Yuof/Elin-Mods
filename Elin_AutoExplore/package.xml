@@ -76,6 +76,7 @@
     [*]Enable/disable auto-descend when the floor is cleared
     [*]Enable/disable working on your own land
     [*]Enable/disable handling of eating food
+    [*]Set the HP % at which it stops fighting, and whether Mana Body counts MP toward it
     [*]Set meditation thresholds
     [*]Set stamina thresholds
     [*]Customize keybinds

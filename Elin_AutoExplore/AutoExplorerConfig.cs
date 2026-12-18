@@ -34,6 +34,9 @@ namespace Elin_AutoExplore
             this.MinMP = config.Bind("Regen", "minMP", 90, "Percentage of MP to start meditation.");
             this.MinHP = config.Bind("Regen", "minHP", 100, "Percentage of HP to start meditation.");
 
+            this.CombatStopHP = config.Bind("Combat", "CombatStopHP", 20, "Stop fighting below this percentage of HP (the game's critical-wound limit is 20). 0 never stops.");
+            this.CombatStopCountsMP = config.Bind("Combat", "CombatStopCountsMP", true, "With Mana Body, count MP together with HP for CombatStopHP, as the game does. Off: HP only.");
+
             this.LogPerformance = config.Bind("Debug", "LogPerformance", false, "Log reachability-flood and decision-cycle timings to the BepInEx console (for profiling on large maps).");
             this.UseEarlyExitFlood = config.Bind("Performance", "UseEarlyExitFlood", true, "Stop the reachability flood at the nearest actionable target instead of flooding the whole map (much faster on large maps). Disable only if you suspect it is missing reachable targets.");
 
@@ -51,6 +54,8 @@ namespace Elin_AutoExplore
         public ConfigEntry<bool> UseMeditation { get; set; }
         public ConfigEntry<int> MinMP { get; set; }
         public ConfigEntry<int> MinHP { get; set; }
+        public ConfigEntry<int> CombatStopHP { get; set; }
+        public ConfigEntry<bool> CombatStopCountsMP { get; set; }
         public ConfigEntry<bool> HandleTraps { get; set; }
         public ConfigEntry<bool> HandleFighting { get; set; }
         public ConfigEntry<bool> HandleHarvestables { get; set; }

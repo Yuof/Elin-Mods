@@ -49,6 +49,11 @@ namespace Elin_AutoExplore
                         true,
                         false);
 
+                    menu.AddSlider(Translations.GetTranslation(nameof(AutoExplorerConfig.CombatStopHP)),
+                        val => val.ToString(), config.CombatStopHP.Value, val => config.CombatStopHP.Value = (int)val, 0, 100, true, false);
+                    menu.AddToggle(Translations.GetTranslation(nameof(config.CombatStopCountsMP)), config.CombatStopCountsMP.Value,
+                        val => config.CombatStopCountsMP.Value = val);
+
                     menu.AddSeparator();
                     menu.AddToggle(Translations.GetTranslation(nameof(config.UseMeditation)), config.UseMeditation.Value,
                         val => config.UseMeditation.Value = val);
